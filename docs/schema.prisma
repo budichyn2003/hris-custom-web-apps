@@ -1,0 +1,449 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum EmployeeStatus {
+  ACTIVE
+  PROBATION
+  RESIGNED
+  TERMINATED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  ABSENT
+  LEAVE
+  WFH
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum MeetingStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum NotificationType {
+  SYSTEM
+  ATTENDANCE
+  LEAVE
+  MEETING
+  ANNOUNCEMENT
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+}
+
+// ==========================================
+// CORE TENANCY & SECURITY
+// ==========================================
+
+model Company {
+  id            String   @id @default(uuid())
+  name          String
+  slug          String   @unique
+  logoUrl       String?
+  industry      String?
+  employeeLimit Int      @default(50)
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  users         User[]
+  employees     Employee[]
+  departments   Department[]
+  positions     Position[]
+  meetings      Meeting[]
+  documents     KnowledgeDocument[]
+  roles         Role[]
+  leaveTypes    LeaveType[]
+  auditLogs     AuditLog[]
+
+  @@map("companies")
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  companyId   String
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String
+
+  users       User[]
+  permissions RolePermission[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([companyId, name])
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(uuid())
+  name        String           @unique
+  description String?
+
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model User {
+  id              String           @id @default(uuid())
+  companyId       String
+  company         Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  roleId          String
+  role            Role             @relation(fields: [roleId], references: [id])
+  employeeId      String?          @unique
+  employee        Employee?        @relation(fields: [employeeId], references: [id], onDelete: SetNull)
+
+  email           String
+  passwordHash    String
+  status          UserStatus       @default(ACTIVE)
+  lastLoginAt     DateTime?
+
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  notifications   Notification[]
+  aiConversations AIConversation[]
+  auditLogs       AuditLog[]
+
+  @@unique([companyId, email])
+  @@map("users")
+}
+
+// ==========================================
+// STRUCTURE & EMPLOYEES
+// ==========================================
+
+model Department {
+  id          String     @id @default(uuid())
+  companyId   String
+  company     Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+
+  employees   Employee[]
+
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([companyId, name])
+  @@map("departments")
+}
+
+model Position {
+  id          String     @id @default(uuid())
+  companyId   String
+  company     Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+
+  employees   Employee[]
+
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([companyId, title])
+  @@map("positions")
+}
+
+model Employee {
+  id                String             @id @default(uuid())
+  companyId         String
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  employeeCode      String
+
+  firstName         String
+  lastName          String?
+  email             String?
+  phone             String?
+  birthDate         DateTime?
+  gender            String?
+  hireDate          DateTime
+  status            EmployeeStatus     @default(ACTIVE)
+
+  departmentId      String?
+  department        Department?        @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  positionId        String?
+  position          Position?          @relation(fields: [positionId], references: [id], onDelete: SetNull)
+
+  managerId         String?
+  manager           Employee?          @relation("ManagerRelation", fields: [managerId], references: [id], onDelete: SetNull)
+  subordinates      Employee[]         @relation("ManagerRelation")
+
+  user              User?
+  documents         EmployeeDocument[]
+  attendance        Attendance[]
+  leaveRequests     LeaveRequest[]
+  faceProfiles      FaceProfile[]
+  meetingAttendance MeetingParticipant[]
+
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  @@unique([companyId, employeeCode])
+  @@map("employees")
+}
+
+model EmployeeDocument {
+  id           String   @id @default(uuid())
+  employeeId   String
+  employee     Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  documentName String
+  documentType String
+  fileUrl      String
+
+  uploadedAt   DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@map("employee_documents")
+}
+
+model FaceProfile {
+  id         String   @id @default(uuid())
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  embedding  Json // Float[] vector representation
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("face_profiles")
+}
+
+// ==========================================
+// WORKFORCE METRICS & LOGISTICS
+// ==========================================
+
+model Attendance {
+  id         String           @id @default(uuid())
+  employeeId String
+  employee   Employee         @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  date       DateTime         @db.Date
+
+  checkIn    DateTime?
+  checkOut   DateTime?
+  totalHours Float?
+  status     AttendanceStatus
+
+  logs       AttendanceLog[]
+
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@unique([employeeId, date])
+  @@index([employeeId, date])
+  @@map("attendance")
+}
+
+model AttendanceLog {
+  id             String     @id @default(uuid())
+  attendanceId   String
+  attendance     Attendance @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+
+  latitude       Float?
+  longitude      Float?
+  faceMatchScore Float?
+  deviceInfo     String?
+
+  timestamp      DateTime   @default(now())
+
+  @@map("attendance_logs")
+}
+
+model LeaveType {
+  id          String         @id @default(uuid())
+  companyId   String
+  company     Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String
+  annualQuota Int?
+
+  requests    LeaveRequest[]
+
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@unique([companyId, name])
+  @@map("leave_types")
+}
+
+model LeaveRequest {
+  id          String      @id @default(uuid())
+  employeeId  String
+  employee    Employee    @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveTypeId String
+  leaveType   LeaveType   @relation(fields: [leaveTypeId], references: [id], onDelete: Restrict)
+
+  startDate   DateTime    @db.Date
+  endDate     DateTime    @db.Date
+  reason      String?
+  status      LeaveStatus @default(PENDING)
+
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@map("leave_requests")
+}
+
+// ==========================================
+// MEETINGS & COMMUNICATION
+// ==========================================
+
+model Meeting {
+  id           String               @id @default(uuid())
+  companyId    String
+  company      Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  title        String
+  description  String?
+  meetingDate  DateTime
+
+  status       MeetingStatus        @default(SCHEDULED)
+  participants MeetingParticipant[]
+
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  @@map("meetings")
+}
+
+model MeetingParticipant {
+  meetingId  String
+  employeeId String
+
+  meeting    Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@id([meetingId, employeeId])
+  @@map("meeting_participants")
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  message   String
+  type      NotificationType
+  isRead    Boolean          @default(false)
+
+  createdAt DateTime         @default(now())
+
+  @@map("notifications")
+}
+
+// ==========================================
+// AI & KNOWLEDGE BASE (RAG)
+// ==========================================
+
+model AIConversation {
+  id        String      @id @default(uuid())
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String?
+
+  messages  AIMessage[]
+
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  @@map("ai_conversations")
+}
+
+model AIMessage {
+  id             String         @id @default(uuid())
+  conversationId String
+  conversation   AIConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           String // "user" | "assistant" | "system"
+  content        String
+
+  createdAt      DateTime       @default(now())
+
+  @@map("ai_messages")
+}
+
+model KnowledgeDocument {
+  id        String           @id @default(uuid())
+  companyId String
+  company   Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  title     String
+  fileUrl   String
+
+  chunks    KnowledgeChunk[]
+
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  @@map("knowledge_documents")
+}
+
+model KnowledgeChunk {
+  id         String            @id @default(uuid())
+  documentId String
+  document   KnowledgeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  content    String
+  embedding  Json // Vector representation
+
+  @@map("knowledge_chunks")
+}
+
+// ==========================================
+// AUDIT LOGS
+// ==========================================
+
+model AuditLog {
+  id        String      @id @default(uuid())
+  companyId String?
+  company   Company?    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  action    AuditAction
+  entity    String // e.g. "Employee", "Attendance"
+  entityId  String
+  oldValue  Json?
+  newValue  Json?
+
+  createdAt DateTime    @default(now())
+
+  @@map("audit_logs")
+}
